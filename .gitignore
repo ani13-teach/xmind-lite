@@ -1,0 +1,6 @@
+/dist/
+/outputs/
+/tests/artifacts/
+*.xmindlite.lock
+*.bak
+/node_modules/
