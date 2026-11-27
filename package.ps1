@@ -9,6 +9,7 @@ $dest = Join-Path $PSScriptRoot ('dist\' + $releaseName)
 New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item $exe (Join-Path $dest 'xmind-lite.exe') -Force
 Copy-Item (Join-Path $PSScriptRoot 'README.md') (Join-Path $dest '使用说明.md') -Force
+Copy-Item (Join-Path $PSScriptRoot 'LICENSE') (Join-Path $dest 'LICENSE') -Force
 $docs = Join-Path $dest 'docs'
 New-Item -ItemType Directory -Force $docs | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'docs\cli.md') (Join-Path $docs 'cli.md') -Force
