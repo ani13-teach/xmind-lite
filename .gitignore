@@ -3,4 +3,4 @@
 /tests/artifacts/
 *.xmindlite.lock
 *.bak
-/node_modules/
+node_modules/

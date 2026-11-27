@@ -167,6 +167,37 @@ AI 程序可直接把 UTF-8 JSON 字节传入子进程标准输入。旧版 Wind
 
 整个批次在内存中校验，任何一步失败，均不会保存之前的步骤。保存由核心安全保存器完成，目标存在性、哈希和备份仍会在真正提交时重新核验。
 
+## 内容、关联线、外框和概要
+
+这些能力通过 apply 提交，与界面使用相同的文档核心及保存器。完整字段可用 help apply --json 查询。
+
+| 操作 | 必填字段 | content 字段 |
+| --- | --- | --- |
+| content | id、content | note、href、labels、image；空对象保持原样 |
+| relationship-add | id、parent（画布 ID）、content | from、to、title（可为空字符串） |
+| relationship-update | id、content | from、to、title |
+| relationship-delete | id | 无 |
+| boundary-add / summary-add | id、parent（父主题 ID）、content | start、end、title（可为空字符串） |
+| boundary-update / summary-update | id、content | start、end、title |
+| boundary-delete / summary-delete | id | 无 |
+
+对象新增的 id 必须唯一；更新和删除使用已有对象 ID。from/to 必须是同画布内可见主题。start/end 是父主题 attached 子主题中从 0 开始的闭区间。结构编辑会维护已识别引用；会拆散范围、留下悬空引用或影响未知引用的操作将被拒绝，整批回滚。
+
+```json
+[
+  {"op":"content","id":"NODE_ID","content":{"note":"联调前确认接线","href":"https://example.com/spec","labels":["研发","评审"]}},
+  {"op":"relationship-add","id":"rel-1","parent":"SHEET_ID","content":{"from":"NODE_A","to":"NODE_B","title":"依赖"}},
+  {"op":"boundary-add","id":"boundary-1","parent":"PARENT_ID","content":{"start":0,"end":2,"title":"验证阶段"}},
+  {"op":"summary-add","id":"summary-1","parent":"PARENT_ID","content":{"start":0,"end":1,"title":"阶段结论"}}
+]
+```
+
+note/href 用空字符串清除，labels 用空数组清除。未提供的内容字段保持原样。note 为纯文本；主动修改已有富文本备注时替换为纯文本。href 仅支持 HTTP/HTTPS，程序不自动访问。
+
+image 使用 {"data":"data:image/png;base64,...","width":160,"height":90}；data 也支持 image/jpeg、image/gif，单张最多 8 MiB，核心验证实际格式、像素和解码结果。image:null 清除主题图片；不接受 SVG、HTML、网络 URL、本机文件路径。tree/get 返回资源名和尺寸，资源字节保留在原生 .xmind 中。
+
+GUI 支持 SVG/PNG 当前画布、全部画布和选中分支导出。CLI export 继续只生成原生 .xmind。
+
 ## 图形界面
 
 ```text

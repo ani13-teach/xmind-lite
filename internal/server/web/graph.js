@@ -23,11 +23,13 @@ export function topSelection(entries,selected) {
     return true;
   });
 }
+const blueBranches=[['#edf3ff','#5785d7','#abc0e7','#244989'],['#faf4e9','#c09046','#ddc39a','#785321'],['#e9f4ef','#469986','#a8cdbe','#225a4d'],['#f3eff8','#8c7cad','#c8b9db','#634e7c']];
+export const branchPalette=index=>blueBranches[index%blueBranches.length];
 const palettes={blue:['#2870ff','#eff4ff'],green:['#17846b','#edf8f4'],mono:['#252525','#f2f2f2'],pastel:['#8166be','#f3effa']};
 export const styleKeys=['fontFamily','fontSize','bold','italic','underline','textColor','fillColor','borderColor','borderWidth','lineColor','lineWidth','shape','align','width','lineStyle','lineShape'];
 export function effectiveStyle(node,depth,theme='blue') {
   const p=palettes[theme]||palettes.blue;
-  const base={fontFamily:'Microsoft YaHei',fontSize:depth===0?28:depth===1?18:15,bold:depth<2,italic:false,underline:false,textColor:depth===0?'#ffffff':'#252525',fillColor:depth===0?p[0]:depth===1?p[1]:'#ffffff',borderColor:'#d8dee8',borderWidth:1,lineColor:'#c8d2e0',lineWidth:1,shape:'rounded',align:'center',lineStyle:'solid',lineShape:'curve'};
+  const base={fontFamily:'Microsoft YaHei',fontSize:depth===0?27:depth===1?15:14,bold:depth<2,italic:false,underline:false,textColor:depth===0?'#ffffff':'#252525',fillColor:depth===0?p[0]:depth===1?p[1]:'#ffffff',borderColor:'#d8dee8',borderWidth:1,lineColor:'#c8d2e0',lineWidth:1,shape:'rounded',align:'center',lineStyle:'solid',lineShape:'curve'};
   for(const k of styleKeys)if(node.style?.[k]!==undefined&&node.style[k]!==null)base[k]=node.style[k];
   return base;
 }
@@ -45,10 +47,11 @@ export function measureNode(node,depth=0,theme='blue'){
   const style=effectiveStyle(node,depth,theme),fs=style.fontSize;
   const rawWidth=Math.max(...String(node.title||'（无标题）').split('\n').map(l=>Array.from(l).reduce((v,c)=>v+glyphWidth(c,fs),0)),0);
   const shapePad=style.shape==='diamond'?2.2:style.shape==='ellipse'?1.4:1;
-  const w=style.width||Math.ceil(Math.max(depth===0?180:100,Math.min(300,rawWidth+32))*shapePad);
+  const w=style.width||Math.ceil(Math.max(depth===0?236:depth===1?154:108,Math.min(300,rawWidth+32),Math.min(240,node.image?.width||0)+24)*shapePad);
   const textWidth=Math.max(20,(w-32)/shapePad),lines=wrapTitle(node.title,textWidth,fs);
-  const h=Math.ceil(Math.max(42,(lines.length*fs*1.4+24)*shapePad));
-  return {w,h,lines,style,children:[],span:0};
+  const imageHeight=node.image?.width>0&&node.image?.height>0?Math.min(1,(w-24)/node.image.width,170/node.image.height)*node.image.height:0;
+  const h=Math.ceil(Math.max(depth===0?80:depth===1?51:40,(lines.length*fs*1.4+(depth>1?16:24))*shapePad)+imageHeight+(imageHeight?10:0));
+  return {w,h,lines,style,imageHeight,children:[],span:0};
 }
 /** Four native structures; measured width/font-size and full multiline titles.
  * Iterative passes avoid stack overflow on deeply nested imported trees. */

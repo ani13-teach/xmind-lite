@@ -30,7 +30,7 @@ func commandSpecs() []CommandSpec {
 	specs := []CommandSpec{
 		{Name: "new", Description: "创建一个新导图，默认拒绝覆盖现有文件", Flags: []FlagSpec{strFlag("output", "必填：新 .xmind 文件路径"), strFlag("title", "根主题标题；省略为 中心主题"), boolFlag("overwrite", "替换现有目标，保存前备份")}, Result: "保存结果 path、hash、backup（如有）", Examples: []string{`xmind-lite new --title "项目计划" --output "计划.xmind"`}},
 		{Name: "inspect", Description: "查看文件哈希、每张图的主题数量和兼容性警告", Arguments: fileArgument(), Result: "hash、sheets[{id,title,rootID,nodeCount,structuralReadOnly}]、warnings", Examples: []string{`xmind-lite inspect "计划.xmind"`}},
-		{Name: "tree", Description: "获取完整主题树；不丢弃源文档中的未展示数据", Arguments: fileArgument(), Flags: []FlagSpec{strFlag("sheet", "可选：只返回这张图的 ID")}, Result: "hash、document:{sheets,warnings}；画布含structure/theme；主题含 id、title、children、style", Examples: []string{`xmind-lite tree "计划.xmind"`}},
+		{Name: "tree", Description: "获取完整主题树；不丢弃源文档中的未展示数据", Arguments: fileArgument(), Flags: []FlagSpec{strFlag("sheet", "可选：只返回这张图的 ID")}, Result: "hash、document:{sheets,warnings}；画布含structure/theme；主题含 id、title、children、style、note、href、labels、image；画布含 relationships、boundaries、summaries", Examples: []string{`xmind-lite tree "计划.xmind"`}},
 		{Name: "get", Description: "按稳定主题 ID 查找一个主题（含子树）", Arguments: append(fileArgument(), ArgumentSpec{Name: "id", Description: "主题 ID", Required: true, Alternative: "--id"}), Flags: []FlagSpec{strFlag("id", "主题 ID；可替代第二个位置参数")}, Result: "hash、sheet、parent（根为 null）、node", Examples: []string{`xmind-lite get "计划.xmind" "node-id"`}},
 		{Name: "search", Description: "按标题中的文字查找主题，不使用正则表达式", Arguments: append(fileArgument(), ArgumentSpec{Name: "query", Description: "非空搜索文字", Required: true, Alternative: "--query"}), Flags: []FlagSpec{strFlag("query", "搜索文字；可替代第二个位置参数"), boolFlag("case-sensitive", "区分英文字母大小写；默认不区分")}, Result: "hash、matches[{sheet,parent,id,title}]、count", Examples: []string{`xmind-lite search "计划.xmind" "测试"`}},
 		{Name: "add", Description: "增加子主题；指定 ID 后可在同批后续操作中引用", Arguments: fileArgument(), Flags: append([]FlagSpec{strFlag("parent", "必填：父主题 ID"), strFlag("title", "必填：新主题标题，可以为空字符串"), strFlag("id", "可选：新主题唯一 ID；省略由核心生成"), indexFlag()}, editFlags()...), Result: "hash（原始文件）、changes、dryRun；实际写入还有 save", Examples: []string{`xmind-lite add "计划.xmind" --parent root-id --id task-1 --title "调试" --output "计划-修改.xmind"`}},
@@ -64,7 +64,7 @@ func commandSpecs() []CommandSpec {
 		}
 		switch specs[i].Name {
 		case "add", "update", "move", "delete", "apply":
-			specs[i].Constraints = []string{"必须且只能指定 --output 或 --in-place，即使 --dry-run 也不例外", "--overwrite 不得与 --in-place 同用", "省略 --overwrite 不会覆盖另存目标；原地保存和覆盖保存均创建备份", "--output 不得指向输入文件（同一文件的别名也拒绝）", "不支持结构的图仅允许修改标题；跨图移动和根主题移动/删除由核心拒绝"}
+			specs[i].Constraints = []string{"必须且只能指定 --output 或 --in-place，即使 --dry-run 也不例外", "--overwrite 不得与 --in-place 同用", "省略 --overwrite 不会覆盖另存目标；原地保存和覆盖保存均创建备份", "--output 不得指向输入文件（同一文件的别名也拒绝）", "未知结构或引用按核心保护规则限制结构修改；内容和格式可单独编辑；根主题不能移动或删除"}
 		}
 	}
 	return specs
@@ -90,9 +90,10 @@ func machineHelp(selected string) any {
 		"exitCodes": map[string]string{"0": "成功", "1": "输出失败或内部错误", "2": "命令、参数或操作 JSON 格式错误", "3": "输入文件读取/解析失败，或补丁读取失败", "4": "哈希/目标冲突、安全保存失败", "5": "主题操作失败（事务不保存）", "6": "GUI 启动或运行失败"},
 		"limits":    map[string]int{"archiveBytes": 64 << 20, "expandedBytes": 128 << 20, "contentBytes": 16 << 20, "patchBytes": 16 << 20, "operationsPerBatch": 2000, "topics": 20000, "depth": 128},
 		"operationSchema": map[string]any{
-			"inputForms":  []string{`{"operations":[OPERATION,...]}`, `[OPERATION,...]`},
-			"encoding":    "UTF-8（支持 BOM），中文原样保留；至少1个、最多2000个操作；禁止尾随内容、未知字段、null 操作、错误类型、无关字段；format.style属性值null仅表示清理该覆盖",
-			"styleSchema": styleSchema(),
+			"inputForms":   []string{`{"operations":[OPERATION,...]}`, `[OPERATION,...]`},
+			"encoding":     "UTF-8（支持 BOM），中文原样保留；至少1个、最多2000个操作；禁止尾随内容、未知字段、null 操作、错误类型、无关字段；format.style属性值null清理该覆盖，content.image:null清除图片",
+			"styleSchema":  styleSchema(),
+			"contentRules": []string{"content修改备注、链接、标签和图片；缺省字段保持原样", "图片为PNG/JPEG/GIF的base64 data URL，最多8 MiB，image:null删除", "relationship/boundary/summary使用显式唯一ID，先tree查询节点和对象", "boundary/summary的start/end为父节点attached子节点的0起闭区间"},
 			"operations": append([]any{
 				map[string]any{"op": "add", "required": map[string]string{"op": "add", "parent": "非空父主题ID", "title": "字符串，允许空"}, "optional": map[string]string{"id": "非空且唯一的新ID", "index": "非负整数，省略追加"}},
 				map[string]any{"op": "update", "required": map[string]string{"op": "update", "id": "非空主题ID", "title": "字符串，允许空"}},

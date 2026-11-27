@@ -1,0 +1,17 @@
+{
+  "name": "xmind-lite-workbench",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node frontend/build.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "esbuild": "0.25.12",
+    "simple-mind-map": "0.14.0-fix.3"
+  },
+  "overrides": {
+    "uuid": "11.1.1"
+  }
+}

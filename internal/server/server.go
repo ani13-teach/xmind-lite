@@ -102,7 +102,7 @@ func (a *app) view() session {
 	return s
 }
 func parseBody(w http.ResponseWriter, r *http.Request, v any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 	body, e := io.ReadAll(r.Body)
 	if e != nil {
 		return appError("INVALID_REQUEST", "请求过大或不可读取")
@@ -192,6 +192,8 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b = []byte(strings.ReplaceAll(string(b), "__XMIND_TOKEN__", a.token))
 	case ".css":
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	case ".txt":
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	default:
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	}
@@ -228,7 +230,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	}
 	path := r.URL.Path
 	method := http.MethodPost
-	if path == "/api/document" || path == "/api/export" || path == "/api/recent" {
+	if path == "/api/document" || path == "/api/export" || path == "/api/recent" || path == "/api/resource" {
 		method = http.MethodGet
 	}
 	if r.Method != method {
@@ -236,6 +238,8 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch path {
+	case "/api/resource":
+		a.resourceAPI(w, r)
 	case "/api/recent":
 		envelope(w, 200, map[string]any{"recentFiles": append([]recentFile{}, a.recent...), "revision": a.revision, "recoveryError": a.cacheError()}, nil)
 	case "/api/close":

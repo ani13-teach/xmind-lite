@@ -23,21 +23,27 @@ const MaxDepth = 128
 const maxTitleBytes = 65536
 
 type Document struct {
-	raw        []byte
-	archive    *zip.Reader
-	sheets     []any
-	index      map[string]record
-	blocked    map[string]bool
-	warnings   []string
-	sourcePath string
-	sourceHash string
-	modified   bool
+	raw            []byte
+	archive        *zip.Reader
+	sheets         []any
+	index          map[string]record
+	ids            map[string]bool
+	objects        map[string]nativeObject
+	sheetObjects   map[string][]nativeObject
+	originalImages map[string]*archivedImage
+	addedImages    map[string]rasterResource
+	blocked        map[string]bool
+	warnings       []string
+	sourcePath     string
+	sourceHash     string
+	modified       bool
 }
 type record struct {
-	node   map[string]any
-	parent map[string]any
-	sheet  map[string]any
-	group  string
+	node    map[string]any
+	parent  map[string]any
+	sheet   map[string]any
+	group   string
+	visible bool
 }
 
 func problem(code, message string) error { return &Error{Code: code, Message: message} }
@@ -112,7 +118,9 @@ func Open(path string) (*Document, error) {
 	}
 	return d, nil
 }
-func Load(data []byte) (*Document, error) {
+func Load(data []byte) (*Document, error) { return load(data, true) }
+
+func load(data []byte, images bool) (*Document, error) {
 	if len(data) > MaxArchiveSize {
 		return nil, problem("LIMIT_EXCEEDED", "文件超过 64 MiB 限制")
 	}
@@ -167,19 +175,7 @@ func Load(data []byte) (*Document, error) {
 	if content.UncompressedSize64 > MaxContentSize {
 		return nil, problem("LIMIT_EXCEEDED", "导图内容超过 16 MiB")
 	}
-	readEntry := func(f *zip.File, limit int64) ([]byte, error) {
-		r, e := f.Open()
-		if e != nil {
-			return nil, e
-		}
-		defer r.Close()
-		b, e := io.ReadAll(io.LimitReader(r, limit+1))
-		if len(b) > int(limit) {
-			return nil, problem("LIMIT_EXCEEDED", "展开内容超过限制")
-		}
-		return b, e
-	}
-	body, e := readEntry(content, MaxContentSize)
+	body, e := zipEntry(content, MaxContentSize)
 	if e != nil {
 		return nil, problem("INVALID_ARCHIVE", "无法读取导图内容："+e.Error())
 	}
@@ -199,7 +195,7 @@ func Load(data []byte) (*Document, error) {
 				break
 			}
 		}
-		mb, e := readEntry(mf, 1<<20)
+		mb, e := zipEntry(mf, 1<<20)
 		if e != nil {
 			return nil, problem("INVALID_CONTENT", "无法读取文件版本")
 		}
@@ -215,23 +211,20 @@ func Load(data []byte) (*Document, error) {
 			return nil, problem("UNSUPPORTED_VERSION", "尚未验证的数据格式版本："+fmt.Sprint(v))
 		}
 	}
-	// Verify resource CRC and declared sizes by streaming, never extracting files
-	// or loading all resources into memory. Do not propagate corrupted archives.
+	originalImages := map[string]*archivedImage{}
 	for _, f := range z.File {
 		if f.Name == "content.json" || f.Name == "metadata.json" || f.FileInfo().IsDir() {
 			continue
 		}
-		r, err := f.Open()
+		candidate, err := verifyArchiveEntry(f, images && f.Name != "manifest.json" && f.Name != "content.xml")
 		if err != nil {
-			return nil, problem("INVALID_ARCHIVE", "资源无法读取："+f.Name)
+			return nil, err
 		}
-		n, err := io.Copy(io.Discard, io.LimitReader(r, int64(f.UncompressedSize64)+1))
-		closeErr := r.Close()
-		if err != nil || closeErr != nil || uint64(n) != f.UncompressedSize64 {
-			return nil, problem("INVALID_ARCHIVE", "资源校验失败："+f.Name)
+		if candidate != nil {
+			originalImages[f.Name] = candidate
 		}
 	}
-	d := &Document{raw: raw, archive: z, sheets: sheets}
+	d := &Document{raw: raw, archive: z, sheets: sheets, originalImages: originalImages}
 	if e = d.reindex(); e != nil {
 		return nil, e
 	}
@@ -343,42 +336,12 @@ func (d *Document) reindex() error {
 		if c := stringOf(sheet["class"]); c != "" && c != "sheet" {
 			return problem("UNSUPPORTED_FORMAT", "不支持的画布类型")
 		}
-		if hasUnknownFields(sheet, sheetFields) {
+		_, revisionIsString := sheet["revisionId"].(string)
+		if hasUnknownFields(sheet, sheetFields) || sheet["revisionId"] != nil && !revisionIsString {
 			globalStructuralBlock = true
 		}
-		// Hidden references and nonstandard topics make structural changes unsafe.
-		var inspect func(any)
-		inspect = func(v any) {
-			switch x := v.(type) {
-			case map[string]any:
-				for k, item := range x {
-					if (k == "relationships" || k == "summaries" || k == "boundaries" || k == "topicId" || k == "topic-id" || k == "end1Id" || k == "end2Id" || k == "range" || k == "extensions") && nonempty(item) {
-						d.blocked[sid] = true
-					}
-					if k == "extensions" && nonempty(item) {
-						globalStructuralBlock = true
-					}
-					if k == "href" && nonempty(item) && !strings.HasPrefix(stringOf(item), "https://") && !strings.HasPrefix(stringOf(item), "http://") {
-						globalStructuralBlock = true
-					}
-					if k == "structureClass" && item != nil {
-						switch stringOf(item) {
-						case "", "org.xmind.ui.logic.right", "org.xmind.ui.logic.left", "org.xmind.ui.map", "org.xmind.ui.org-chart.down":
-						default:
-							d.blocked[sid] = true
-						}
-					}
-					inspect(item)
-				}
-			case []any:
-				for _, item := range x {
-					inspect(item)
-				}
-			}
-		}
-		inspect(sheet)
-		var visit func(map[string]any, map[string]any, string, int) error
-		visit = func(n, parent map[string]any, group string, depth int) error {
+		var visit func(map[string]any, map[string]any, string, int, bool) error
+		visit = func(n, parent map[string]any, group string, depth int, visible bool) error {
 			if depth > MaxDepth {
 				return problem("LIMIT_EXCEEDED", "节点层级超过 128")
 			}
@@ -406,7 +369,7 @@ func (d *Document) reindex() error {
 			if c := stringOf(n["class"]); c != "" && c != "topic" {
 				return problem("UNSUPPORTED_FORMAT", "不支持的节点类型")
 			}
-			d.index[id] = record{node: n, parent: parent, sheet: sheet, group: group}
+			d.index[id] = record{node: n, parent: parent, sheet: sheet, group: group, visible: visible}
 			if ch, exists := n["children"]; exists {
 				groups, ok := ch.(map[string]any)
 				if !ok {
@@ -417,15 +380,12 @@ func (d *Document) reindex() error {
 					if !ok {
 						return problem("INVALID_CONTENT", "children 中的分组必须是数组")
 					}
-					if g != "attached" && len(a) > 0 {
-						d.blocked[sid] = true
-					}
 					for _, child := range a {
 						m := obj(child)
 						if m == nil {
 							return problem("INVALID_CONTENT", "节点不是对象")
 						}
-						if e := visit(m, n, g, depth+1); e != nil {
+						if e := visit(m, n, g, depth+1, visible && g == "attached"); e != nil {
 							return e
 						}
 					}
@@ -433,39 +393,12 @@ func (d *Document) reindex() error {
 			}
 			return nil
 		}
-		if e := visit(root, nil, "", 0); e != nil {
+		if e := visit(root, nil, "", 0, true); e != nil {
 			return e
 		}
 	}
-	// References may target a node in another sheet. Resolve after all IDs exist.
-	for _, s := range d.sheets {
-		sheet := obj(s)
-		sid := stringOf(sheet["id"])
-		var refs func(any)
-		refs = func(v any) {
-			switch x := v.(type) {
-			case map[string]any:
-				for k, value := range x {
-					if k == "end1Id" || k == "end2Id" || k == "topicId" || k == "topic-id" {
-						d.blocked[sid] = true
-						if target, ok := d.index[stringOf(value)]; ok {
-							d.blocked[stringOf(target.sheet["id"])] = true
-						}
-						for _, target := range d.sheets {
-							if stringOf(obj(target)["id"]) == stringOf(value) {
-								d.blocked[stringOf(value)] = true
-							}
-						}
-					}
-					refs(value)
-				}
-			case []any:
-				for _, value := range x {
-					refs(value)
-				}
-			}
-		}
-		refs(sheet)
+	if err := d.indexObjects(ids, &globalStructuralBlock); err != nil {
+		return err
 	}
 	for _, s := range d.sheets {
 		m := obj(s)
@@ -500,6 +433,7 @@ func (d *Document) View() View {
 	var walk func(map[string]any) *NodeView
 	walk = func(m map[string]any) *NodeView {
 		n := &NodeView{ID: stringOf(m["id"]), Title: stringOf(m["title"]), Children: []*NodeView{}, Style: projectStyle(m)}
+		d.projectContent(n, m)
 		for _, v := range array(obj(m["children"])["attached"]) {
 			n.Children = append(n.Children, walk(obj(v)))
 		}
@@ -508,7 +442,9 @@ func (d *Document) View() View {
 	for _, s := range d.sheets {
 		m := obj(s)
 		sid := stringOf(m["id"])
-		view.Sheets = append(view.Sheets, SheetView{ID: sid, Title: stringOf(m["title"]), Root: walk(obj(m["rootTopic"])), StructuralReadOnly: d.blocked[sid], Structure: projectStructure(m), Theme: projectTheme(m)})
+		sheet := SheetView{ID: sid, Title: stringOf(m["title"]), Root: walk(obj(m["rootTopic"])), StructuralReadOnly: d.blocked[sid], Structure: projectStructure(m), Theme: projectTheme(m)}
+		d.projectObjects(&sheet)
+		view.Sheets = append(view.Sheets, sheet)
 	}
 	return view
 }
@@ -526,7 +462,10 @@ func (d *Document) Apply(ops []Operation) ([]Change, error) {
 	if e != nil {
 		return nil, e
 	}
-	copyDoc := &Document{sheets: v.([]any)}
+	copyDoc := &Document{sheets: v.([]any), raw: d.raw, archive: d.archive, originalImages: d.originalImages, addedImages: map[string]rasterResource{}, modified: true}
+	for name, image := range d.addedImages {
+		copyDoc.addedImages[name] = image
+	}
 	if e = copyDoc.reindex(); e != nil {
 		return nil, e
 	}
@@ -555,7 +494,17 @@ func (d *Document) Apply(ops []Operation) ([]Change, error) {
 		if len(body) > MaxContentSize {
 			return nil, problem("LIMIT_EXCEEDED", "修改后的内容超过 16 MiB")
 		}
+		// A resource-bearing transaction must be serializable before publishing.
+		if len(copyDoc.addedImages) > 0 {
+			if _, err := copyDoc.Bytes(); err != nil {
+				return nil, err
+			}
+		}
 		d.sheets = copyDoc.sheets
+		d.ids = copyDoc.ids
+		d.objects = copyDoc.objects
+		d.sheetObjects = copyDoc.sheetObjects
+		d.addedImages = copyDoc.addedImages
 		d.index = copyDoc.index
 		d.blocked = copyDoc.blocked
 		d.warnings = copyDoc.warnings
@@ -615,7 +564,7 @@ func (d *Document) applyOne(o Operation) (Change, error) {
 		return r, nil
 	}
 	structural := func(r record) error {
-		if d.blocked[stringOf(r.sheet["id"])] {
+		if !r.visible || d.blocked[stringOf(r.sheet["id"])] {
 			return problem("STRUCTURE_READ_ONLY", "此画布包含复杂引用或不支持的结构；暂不允许结构变更")
 		}
 		return nil
@@ -647,21 +596,19 @@ func (d *Document) applyOne(o Operation) (Change, error) {
 		}
 		id := o.ID
 		if id == "" {
-			id = newID()
+			id = d.unusedID()
 		}
 		if !validID(id) {
 			return change, problem("INVALID_OPERATION", "新节点编号不合法")
 		}
-		if _, exists := d.index[id]; exists {
-			return change, problem("DUPLICATE_ID", "节点编号已存在："+id)
-		}
-		for _, s := range d.sheets {
-			if stringOf(obj(s)["id"]) == id {
-				return change, problem("DUPLICATE_ID", "编号与画布编号重复")
-			}
+		if d.ids[id] {
+			return change, problem("DUPLICATE_ID", "编号已存在："+id)
 		}
 		n := map[string]any{"id": id, "class": "topic", "title": *o.Title, "children": map[string]any{"attached": []any{}}}
 		if e = insert(p.node, n, o.Index); e != nil {
+			return change, e
+		}
+		if e := d.repairRanges(stringOf(p.sheet["id"]), childEdit{to: o.Parent, inserted: topicPosition(p.node, n)}); e != nil {
 			return change, e
 		}
 		change.ID = id
@@ -679,7 +626,15 @@ func (d *Document) applyOne(o Operation) (Change, error) {
 		if e = structural(r); e != nil {
 			return change, e
 		}
+		sid := stringOf(r.sheet["id"])
+		edit := childEdit{from: stringOf(r.parent["id"]), removed: topicPosition(r.parent, r.node), deleting: true}
+		deleted := map[string]bool{}
+		collectTopicIDs(r.node, deleted)
 		detach(r.parent, r.node)
+		if e := d.repairRanges(sid, edit); e != nil {
+			return change, e
+		}
+		d.removeDanglingRelationships(sid, deleted)
 	case "move":
 		if o.Title != nil {
 			return change, problem("INVALID_OPERATION", "move 不接受 title")
@@ -713,8 +668,13 @@ func (d *Document) applyOne(o Operation) (Change, error) {
 			}
 			cur = d.index[stringOf(cur.parent["id"])]
 		}
+		edit := childEdit{from: stringOf(r.parent["id"]), removed: topicPosition(r.parent, r.node), to: o.Parent}
 		detach(r.parent, r.node)
 		if e = insert(p.node, r.node, o.Index); e != nil {
+			return change, e
+		}
+		edit.inserted = topicPosition(p.node, r.node)
+		if e := d.repairRanges(stringOf(p.sheet["id"]), edit); e != nil {
 			return change, e
 		}
 	default:
@@ -723,7 +683,7 @@ func (d *Document) applyOne(o Operation) (Change, error) {
 	return change, nil
 }
 
-// Bytes copies original compressed resources and only replaces content.json.
+// Bytes copies original compressed entries and updates the edited content and indexes.
 func (d *Document) Bytes() ([]byte, error) {
 	if e := d.reindex(); e != nil {
 		return nil, e
@@ -738,11 +698,28 @@ func (d *Document) Bytes() ([]byte, error) {
 	if len(body) > MaxContentSize {
 		return nil, problem("LIMIT_EXCEEDED", "修改后的内容超过 16 MiB")
 	}
+	var manifest []byte
+	if len(d.addedImages) != 0 {
+		manifest, e = d.updatedManifest()
+		if e != nil {
+			return nil, e
+		}
+	}
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
+	if err := w.SetComment(d.archive.Comment); err != nil {
+		return nil, err
+	}
+	hasManifest := false
 	for _, f := range d.archive.File {
 		replacement := body
 		replace := f.Name == "content.json"
+		if f.Name == "manifest.json" {
+			hasManifest = true
+			if manifest != nil {
+				replacement, replace = manifest, true
+			}
+		}
 		if f.Name == "metadata.json" {
 			var err error
 			replacement, replace, err = d.repairedMetadata(f)
@@ -769,6 +746,20 @@ func (d *Document) Bytes() ([]byte, error) {
 			return nil, problem("ARCHIVE_WRITE", e.Error())
 		}
 	}
+	if manifest != nil {
+		if !hasManifest {
+			dst, err := w.Create("manifest.json")
+			if err != nil {
+				return nil, err
+			}
+			if _, err = dst.Write(manifest); err != nil {
+				return nil, err
+			}
+		}
+		if err := d.writeImages(w); err != nil {
+			return nil, err
+		}
+	}
 	if e = w.Close(); e != nil {
 		return nil, e
 	}
@@ -777,7 +768,7 @@ func (d *Document) Bytes() ([]byte, error) {
 		return nil, problem("LIMIT_EXCEEDED", "保存文件超过 64 MiB")
 	}
 	// Re-open and validate the produced archive before any output is committed.
-	if _, e = Load(data); e != nil {
+	if _, e = load(data, false); e != nil {
 		return nil, e
 	}
 	return data, nil

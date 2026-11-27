@@ -1,6 +1,9 @@
 package core
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 var structureClasses = map[string]string{
 	"map": "org.xmind.ui.map", "right": "org.xmind.ui.logic.right", "left": "org.xmind.ui.logic.left", "org": "org.xmind.ui.org-chart.down",
@@ -186,17 +189,13 @@ func refreshEmbeddedStyles(value any) {
 		}
 	}
 }
-func refreshTopicIDs(node map[string]any) {
-	node["id"] = newID()
-	for _, group := range obj(node["children"]) {
-		for _, child := range array(group) {
-			refreshTopicIDs(obj(child))
-		}
+func (d *Document) refreshSheetIDs(sheet map[string]any) {
+	c := d.copyIDs()
+	c.renew(sheet)
+	c.renewTopics(obj(sheet["rootTopic"]))
+	for _, v := range array(sheet["relationships"]) {
+		c.renewRelationship(obj(v))
 	}
-}
-func refreshSheetIDs(sheet map[string]any) {
-	sheet["id"] = newID()
-	refreshTopicIDs(obj(sheet["rootTopic"]))
 	refreshEmbeddedStyles(sheet)
 	theme := obj(sheet["theme"])
 	if theme == nil {
@@ -219,7 +218,13 @@ func refreshSheetIDs(sheet map[string]any) {
 
 func (d *Document) applyExtended(o Operation) (Change, error) {
 	change := Change{Op: o.Op, ID: o.ID}
+	kind, action, _ := strings.Cut(o.Op, "-")
+	if kind == "relationship" || kind == "boundary" || kind == "summary" {
+		return change, d.editObject(kind, action, o)
+	}
 	switch o.Op {
+	case "content":
+		return change, d.editContent(o.ID, o.Content)
 	case "format":
 		r, ok := d.index[o.ID]
 		if !ok {
@@ -228,11 +233,11 @@ func (d *Document) applyExtended(o Operation) (Change, error) {
 		return change, editStyle(r.node, o.Style, o.Reset)
 	case "copy":
 		source, ok := d.index[o.ID]
-		if !ok {
+		if !ok || !source.visible {
 			return change, problem("NODE_NOT_FOUND", "找不到节点："+o.ID)
 		}
 		parent, ok := d.index[o.Parent]
-		if !ok {
+		if !ok || !parent.visible {
 			return change, problem("NODE_NOT_FOUND", "找不到节点："+o.Parent)
 		}
 		if err := d.requireSafe(source.sheet); err != nil {
@@ -241,13 +246,23 @@ func (d *Document) applyExtended(o Operation) (Change, error) {
 		if err := d.requireSafe(parent.sheet); err != nil {
 			return change, err
 		}
+		if err := d.requireCompleteRangeCopy(source); err != nil {
+			return change, err
+		}
 		clone, err := cloneObject(source.node)
 		if err != nil {
 			return change, err
 		}
-		refreshTopicIDs(clone)
+		c := d.copyIDs()
+		c.renewTopics(clone)
 		refreshEmbeddedStyles(clone)
+		if err := d.copyBranchRelationships(source.sheet, parent.sheet, c); err != nil {
+			return change, err
+		}
 		if err := insert(parent.node, clone, o.Index); err != nil {
+			return change, err
+		}
+		if err := d.repairRanges(stringOf(parent.sheet["id"]), childEdit{to: o.Parent, inserted: topicPosition(parent.node, clone)}); err != nil {
 			return change, err
 		}
 		change.ID = stringOf(clone["id"])
@@ -257,18 +272,13 @@ func (d *Document) applyExtended(o Operation) (Change, error) {
 		}
 		id := o.ID
 		if id == "" {
-			id = newID()
+			id = d.unusedID()
 		}
 		if !validID(id) {
 			return change, problem("INVALID_OPERATION", "新画布编号不合法")
 		}
-		if _, ok := d.index[id]; ok {
-			return change, problem("DUPLICATE_ID", "编号与节点编号重复")
-		}
-		for _, value := range d.sheets {
-			if obj(value)["id"] == id {
-				return change, problem("DUPLICATE_ID", "画布编号已存在")
-			}
+		if d.ids[id] {
+			return change, problem("DUPLICATE_ID", "编号已存在："+id)
 		}
 		title := "新画布"
 		if o.Title != nil {
@@ -278,7 +288,11 @@ func (d *Document) applyExtended(o Operation) (Change, error) {
 		if structure == "" {
 			structure = "map"
 		}
-		root := map[string]any{"id": newID(), "class": "topic", "title": title, "structureClass": structureClasses[structure], "children": map[string]any{"attached": []any{}}}
+		rootID := d.unusedID()
+		for rootID == id {
+			rootID = d.unusedID()
+		}
+		root := map[string]any{"id": rootID, "class": "topic", "title": title, "structureClass": structureClasses[structure], "children": map[string]any{"attached": []any{}}}
 		sheet := map[string]any{"id": id, "class": "sheet", "title": title, "rootTopic": root, "extensions": []any{}, "coreVersion": "2.100.0"}
 		if err := applyTheme(sheet, "blue", false); err != nil {
 			return change, err
@@ -312,7 +326,7 @@ func (d *Document) applyExtended(o Operation) (Change, error) {
 			if err != nil {
 				return change, err
 			}
-			refreshSheetIDs(clone)
+			d.refreshSheetIDs(clone)
 			if o.Title != nil {
 				clone["title"] = *o.Title
 			} else {

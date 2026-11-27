@@ -8,6 +8,7 @@ $releaseName = 'XMind-Lite-' + $versionInfo.data.version + '-Windows-x64'
 $dest = Join-Path $PSScriptRoot ('dist\' + $releaseName)
 New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item $exe (Join-Path $dest 'xmind-lite.exe') -Force
+Copy-Item (Join-Path $PSScriptRoot 'internal\server\web\THIRD_PARTY_LICENSES.txt') (Join-Path $dest 'THIRD_PARTY_LICENSES.txt') -Force
 Copy-Item (Join-Path $PSScriptRoot 'README.md') (Join-Path $dest '使用说明.md') -Force
 Copy-Item (Join-Path $PSScriptRoot 'LICENSE') (Join-Path $dest 'LICENSE') -Force
 $docs = Join-Path $dest 'docs'
@@ -15,7 +16,8 @@ New-Item -ItemType Directory -Force $docs | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'docs\cli.md') (Join-Path $docs 'cli.md') -Force
 Copy-Item (Join-Path $PSScriptRoot 'docs\ai-usage.md') (Join-Path $docs 'ai-usage.md') -Force
 Copy-Item (Join-Path $PSScriptRoot 'docs\verification.md') (Join-Path $docs 'verification.md') -Force
-$sample = Join-Path $PSScriptRoot 'tests\artifacts\v2-demo.xmind'
+$sample = Join-Path $PSScriptRoot 'tests\artifacts\v3-demo.xmind'
+if (!(Test-Path $sample)) { $sample = Join-Path $PSScriptRoot 'tests\artifacts\v2-demo.xmind' }
 if (Test-Path $sample) { Copy-Item $sample (Join-Path $dest '示例-研发计划.xmind') -Force }
 # Windows PowerShell 5 otherwise decodes native UTF-8 stdout using the console
 # legacy code page, potentially swallowing JSON escape characters in Chinese.

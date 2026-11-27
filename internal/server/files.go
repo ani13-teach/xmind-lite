@@ -35,7 +35,7 @@ func safeAsset(name string) bool {
 		}
 	}
 	switch path.Ext(name) {
-	case ".js", ".css", ".html":
+	case ".js", ".css", ".html", ".txt":
 		return true
 	}
 	return false

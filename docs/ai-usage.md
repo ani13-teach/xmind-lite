@@ -57,4 +57,8 @@ index 从 0 开始，省略表示末尾。移动索引按照节点移出后的�
 
 0.2还支持格式、主题、结构和画布操作：通过apply里的format/copy/sheet-add/update/delete/copy/move/structure/theme调用，先用help --json发现具体字段与styleSchema；画布操作的id是画布ID。format的style只覆盖给出的属性，属性null清除单项覆盖，reset:true清理已支持覆盖。theme默认保留手工格式，reset:true清理已支持手工覆盖。布局map/right/left/org，主题blue/green/mono/pastel。copy返回新根ID，sheet-copy返回新画布ID，不会复用旧ID。
 
-图片、备注、标签、概要及关联线尚无编辑操作。未展示资源不等于文件中没有这些内容，也不能擅自将不支持的数据删掉。
+内容通过 content 操作修改，字段为 note（纯文本备注）、href（HTTP/HTTPS）、labels（字符串数组）、image（data URL、显示 width/height）。未提供的字段保留原样，image:null 清除图片。图片只接受经过解码验证的 PNG/JPEG/GIF，单张最多 8 MiB，不读取网络或本机文件路径。
+
+关联线、外框、概要分别使用 relationship/boundary/summary-add、-update、-delete。关联线新增的 parent 是画布 ID，content.from/to 是同画布节点 ID；外框和概要新增的 parent 是父主题 ID，content.start/end 是从 0 起的连续同级子主题闭区间。新对象必须提供唯一 id；更新和删除用对象 id。先用 help --json 查看当前 schema。
+
+tree/get 返回节点的 note、href、labels、image；tree 还返回画布的 relationships、boundaries、summaries。空字段可省略。图片资源仍在原生压缩包中，JSON 输出不附带图片字节。图标、通用附件、自由主题及未知字段继续保留，不得擅自删除。SVG/PNG 在图形界面导出，CLI export 保持导出原生 .xmind。

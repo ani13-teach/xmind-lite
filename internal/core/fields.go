@@ -4,7 +4,7 @@ import "strings"
 
 // Keep unknown fields verbatim, but do not change the tree when their semantics
 // might include undisclosed references. These are names, not serialization filters.
-var sheetFields = fieldSet("id class title rootTopic extensions topicPositioning topicOverlapping coreVersion relationships theme style position legend structureClass")
+var sheetFields = fieldSet("id class title rootTopic extensions topicPositioning topicOverlapping coreVersion relationships theme style position legend structureClass revisionId")
 var topicFields = fieldSet("id class title children structureClass style position notes href labels image markers attachments extensions summaries boundaries folded branch customWidth")
 
 func fieldSet(names string) map[string]bool {

@@ -154,11 +154,15 @@ func decodeOperation(data []byte) (core.Operation, error) {
 	case "move":
 		required = append(required, "id", "parent")
 		optional = []string{"index"}
-	case "delete", "sheet-delete":
+	case "delete", "sheet-delete", "relationship-delete", "boundary-delete", "summary-delete":
 		required = append(required, "id")
 	case "copy":
 		required = append(required, "id", "parent")
 		optional = []string{"index"}
+	case "content", "relationship-update", "boundary-update", "summary-update":
+		required = append(required, "id", "content")
+	case "relationship-add", "boundary-add", "summary-add":
+		required = append(required, "id", "parent", "content")
 	case "format":
 		required = append(required, "id")
 		optional = []string{"style", "reset"}
@@ -199,7 +203,7 @@ func decodeOperation(data []byte) (core.Operation, error) {
 	if err := json.Unmarshal(data, &op); err != nil {
 		return op, fmt.Errorf("字段类型错误：%w", err)
 	}
-	if (name == "add" || name == "move" || name == "copy") && op.Parent == "" {
+	if (name == "add" || name == "move" || name == "copy" || name == "relationship-add" || name == "boundary-add" || name == "summary-add") && op.Parent == "" {
 		return op, fmt.Errorf("parent 不可为空")
 	}
 	if raw, ok := fields["id"]; ok && (len(raw) == 0 || op.ID == "") {

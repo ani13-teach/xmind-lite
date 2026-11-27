@@ -15,19 +15,51 @@ type View struct {
 	Warnings []string    `json:"warnings"`
 }
 type SheetView struct {
-	ID                 string    `json:"id"`
-	Title              string    `json:"title"`
-	Root               *NodeView `json:"root"`
-	Structure          string    `json:"structure"`
-	Theme              string    `json:"theme"`
-	StructuralReadOnly bool      `json:"structuralReadOnly"`
+	ID                 string             `json:"id"`
+	Title              string             `json:"title"`
+	Root               *NodeView          `json:"root"`
+	Structure          string             `json:"structure"`
+	Theme              string             `json:"theme"`
+	StructuralReadOnly bool               `json:"structuralReadOnly"`
+	Relationships      []RelationshipView `json:"relationships"`
+	Boundaries         []BoundaryView     `json:"boundaries"`
+	Summaries          []SummaryView      `json:"summaries"`
 }
 type NodeView struct {
 	ID       string         `json:"id"`
 	Title    string         `json:"title"`
 	Children []*NodeView    `json:"children"`
 	Style    map[string]any `json:"style"`
+	Note     string         `json:"note"`
+	Href     string         `json:"href"`
+	Labels   []string       `json:"labels"`
+	Image    *ImageView     `json:"image"`
 }
+
+type ImageView struct {
+	Resource string  `json:"resource"`
+	Width    float64 `json:"width"`
+	Height   float64 `json:"height"`
+	MIME     string  `json:"mime"`
+}
+
+type RelationshipView struct {
+	ID    string         `json:"id"`
+	From  string         `json:"from"`
+	To    string         `json:"to"`
+	Title string         `json:"title"`
+	Style map[string]any `json:"style,omitempty"`
+}
+
+type BoundaryView struct {
+	ID     string         `json:"id"`
+	Parent string         `json:"parent"`
+	Start  int            `json:"start"`
+	End    int            `json:"end"`
+	Title  string         `json:"title"`
+	Style  map[string]any `json:"style,omitempty"`
+}
+type SummaryView BoundaryView
 
 // Operation uses stable node IDs. For add, id is optional and can be supplied
 // to refer to that newly created node in subsequent operations in the same batch.
@@ -42,6 +74,7 @@ type Operation struct {
 	Structure string         `json:"structure,omitempty"`
 	Theme     string         `json:"theme,omitempty"`
 	Reset     bool           `json:"reset,omitempty"`
+	Content   map[string]any `json:"content,omitempty"`
 	// supplied retains JSON field presence, including false and empty values.
 	supplied map[string]bool
 }
