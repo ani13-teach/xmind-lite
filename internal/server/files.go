@@ -253,8 +253,14 @@ func (a *app) openLocal(name string) error {
 	if e = d.BindSource(name, digest(b)); e != nil {
 		return e
 	}
+	if e = a.prepareReplacement(); e != nil {
+		return e
+	}
 	a.resetFiles()
 	a.doc = d
+	if a.desktop {
+		a.targetPath, a.targetHash = name, digest(b)
+	}
 	a.sourcePath = name
 	a.sourceHash = digest(b)
 	a.filename = cleanFilename(filepath.Base(name))
@@ -275,11 +281,14 @@ func (a *app) saveLocal(name string) error {
 		return appError("INVALID_OUTPUT", "保存文件必须使用 .xmind 扩展名")
 	}
 	// Recheck both the opened source and the authorized target, even for Save As.
-	if e = verifyFile(a.sourcePath, a.sourceHash); e != nil {
-		return e
-	}
-	if e = verifyFile(a.targetPath, a.targetHash); e != nil {
-		return e
+	copyOnly := a.desktop && !equalPath(target, a.sourcePath) && !equalPath(target, a.targetPath)
+	if !copyOnly {
+		if e = verifyFile(a.sourcePath, a.sourceHash); e != nil {
+			return e
+		}
+		if e = verifyFile(a.targetPath, a.targetHash); e != nil {
+			return e
+		}
 	}
 	b, e := a.doc.Bytes()
 	if e != nil {
@@ -289,7 +298,7 @@ func (a *app) saveLocal(name string) error {
 	if e != nil {
 		return e
 	}
-	if a.sourcePath != "" {
+	if a.sourcePath != "" && !copyOnly {
 		if e = next.BindSource(a.sourcePath, a.sourceHash); e != nil {
 			return e
 		}

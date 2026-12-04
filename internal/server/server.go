@@ -38,8 +38,11 @@ type Options struct {
 	ProfileDir       string
 	Picker           FilePicker
 	RecoveryInterval time.Duration
+	browserOpener    func(string) error
 }
 type app struct {
+	desktop                bool
+	recoveryFile           string
 	mu                     sync.Mutex
 	token, host            string
 	doc                    *core.Document
@@ -230,7 +233,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	}
 	path := r.URL.Path
 	method := http.MethodPost
-	if path == "/api/document" || path == "/api/export" || path == "/api/recent" || path == "/api/resource" {
+	if path == "/api/document" || path == "/api/export" || path == "/api/recent" || path == "/api/resource" || path == "/api/instance" {
 		method = http.MethodGet
 	}
 	if r.Method != method {
@@ -238,6 +241,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch path {
+	case "/api/instance":
+		envelope(w, 200, map[string]int{"pid": os.Getpid()}, nil)
+	case "/api/rename":
+		a.renameAPI(w, r)
 	case "/api/resource":
 		a.resourceAPI(w, r)
 	case "/api/recent":
@@ -303,6 +310,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		d := core.New(input.Title)
 		b, e := d.Bytes()
 		if e != nil {
+			envelope(w, 422, nil, e)
+			return
+		}
+		if e := a.prepareReplacement(); e != nil {
 			envelope(w, 422, nil, e)
 			return
 		}
@@ -529,27 +540,30 @@ func Run(options Options) (runErr error) {
 	if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return fmt.Errorf("界面服务只允许绑定本机回环地址")
 	}
-	listener, e := net.Listen("tcp", addr)
-	if e != nil {
-		return e
-	}
-	actual := listener.Addr().String()
 	token := make([]byte, 32)
 	if _, e = rand.Read(token); e != nil {
-		_ = listener.Close()
 		return e
 	}
-	a := &app{host: actual, token: hex.EncodeToString(token), picker: options.Picker, recoveryInterval: options.RecoveryInterval}
+	a := &app{token: hex.EncodeToString(token), picker: options.Picker, recoveryInterval: options.RecoveryInterval}
 	if e = a.initProfile(options.ProfileDir); e != nil {
-		_ = listener.Close()
-		return e
+		return reuseRunningInstance(options, e)
 	}
+	registered := false
 	defer func() {
+		if registered {
+			_ = os.Remove(filepath.Join(a.profileDir, instanceName))
+		}
 		if e := a.closeProfile(); e != nil {
 			fmt.Fprintln(os.Stderr, "恢复缓存未能保存：", e)
 			runErr = errors.Join(runErr, e)
 		}
 	}()
+	listener, e := net.Listen("tcp", addr)
+	if e != nil {
+		return e
+	}
+	actual := listener.Addr().String()
+	a.host = actual
 	srv := &http.Server{Handler: a, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -566,14 +580,22 @@ func Run(options Options) (runErr error) {
 		_ = srv.Shutdown(c)
 	}()
 	address := "http://" + actual + "/"
+	if e = a.registerInstance(address); e != nil {
+		_ = listener.Close()
+		a.shutdown()
+		return fmt.Errorf("无法记录本机运行实例：%w", e)
+	}
+	registered = true
+	serveError := make(chan error, 1)
+	go func() { serveError <- srv.Serve(listener) }()
 	fmt.Fprintln(os.Stderr, "XMind Lite 本机界面："+address)
 	fmt.Fprintln(os.Stderr, "关闭网页不会结束程序；请点击界面中的「退出程序」，或在终端按 Ctrl+C。")
 	if options.OpenBrowser {
-		if e = openBrowser(address); e != nil {
-			fmt.Fprintln(os.Stderr, "无法自动打开浏览器，请打开上方本机地址。")
+		if e = options.openPage(address); e != nil {
+			fmt.Fprintln(os.Stderr, "无法自动打开浏览器，请打开上方本机地址：", e)
 		}
 	}
-	e = srv.Serve(listener)
+	e = <-serveError
 	a.shutdown()
 	if errors.Is(e, http.ErrServerClosed) {
 		return nil

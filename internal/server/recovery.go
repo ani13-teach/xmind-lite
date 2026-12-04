@@ -109,7 +109,7 @@ func (a *app) initProfile(dir string) error {
 	return nil
 }
 func (a *app) replacementAllowed() error {
-	if a.recoveryPending {
+	if !a.desktop && a.recoveryPending {
 		return appError("RECOVERY_PENDING", "检测到上次未保存的恢复文件，请先恢复或明确丢弃，再新建或打开导图")
 	}
 	return nil
@@ -120,10 +120,13 @@ func recordChecksum(record recoveryRecord) string {
 	return digest(b)
 }
 func (a *app) readRecovery() (*recoveryRecord, *core.Document, error) {
+	return a.readRecoveryAt(a.recoveryPath())
+}
+func (a *app) readRecoveryAt(name string) (*recoveryRecord, *core.Document, error) {
 	if a.profileDir == "" {
 		return nil, nil, appError("RECOVERY_DISABLED", "此服务没有启用本机恢复目录")
 	}
-	b, e := regularBytes(filepath.Join(a.profileDir, recoveryName), maxRecoverySize)
+	b, e := regularBytes(name, maxRecoverySize)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -282,7 +285,7 @@ func (a *app) flushRecovery() error {
 		var encoded []byte
 		encoded, e = json.Marshal(record)
 		if e == nil {
-			e = atomicCacheWrite(filepath.Join(a.profileDir, recoveryName), encoded)
+			e = atomicCacheWrite(a.recoveryPath(), encoded)
 		}
 		if e == nil {
 			record.Archive = nil
@@ -301,14 +304,14 @@ func (a *app) clearRecovery() error {
 		a.recoveryOwned = false
 		return nil
 	}
-	if st, e := os.Lstat(filepath.Join(a.profileDir, recoveryName)); e == nil && !st.Mode().IsRegular() {
+	if st, e := os.Lstat(a.recoveryPath()); e == nil && !st.Mode().IsRegular() {
 		a.recoveryError = "未能清理恢复缓存：目标不是本程序的普通恢复文件"
 		return appError("RECOVERY_WRITE", a.recoveryError)
 	} else if e != nil && !os.IsNotExist(e) {
 		a.recoveryError = "未能清理恢复缓存：" + e.Error()
 		return appError("RECOVERY_WRITE", a.recoveryError)
 	}
-	if e := os.Remove(filepath.Join(a.profileDir, recoveryName)); e != nil && !os.IsNotExist(e) {
+	if e := os.Remove(a.recoveryPath()); e != nil && !os.IsNotExist(e) {
 		a.recoveryError = "未能清理恢复缓存：" + e.Error()
 		return appError("RECOVERY_WRITE", a.recoveryError)
 	}

@@ -2,8 +2,9 @@ import MindMap from './engine.js';
 import {indexTree,measureNode,branchPalette} from './graph.js';
 
 const layouts={map:'mindMap',right:'logicalStructure',left:'logicalStructureLeft',org:'organizationStructure'};
-const geometries=new WeakMap();
+let geometries=new WeakMap();
 let engine;
+export function resetEngine(){if(engine){engine.destroy();engine=null;}document.querySelector('.engine-host')?.remove();geometries=new WeakMap();}
 function init(){
   const host=document.createElement('div');
   host.className='engine-host';host.setAttribute('aria-hidden','true');host.inert=true;

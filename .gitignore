@@ -4,3 +4,4 @@
 *.xmindlite.lock
 *.bak
 node_modules/
+/cmd/xmind-lite-desktop/rsrc_windows_amd64.syso
